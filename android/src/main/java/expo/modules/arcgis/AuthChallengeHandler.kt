@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import android.util.Log
 
 /**
  * Reactive token-auth handler — the pattern the docs recommend over pre-adding credentials by hand.
@@ -51,34 +52,124 @@ object AuthChallengeHandler : ArcGISAuthenticationChallengeHandler {
  * Android): `start` kicks off the flow and returns the authorize URL for JS to open in a browser;
  * `complete` finishes it with the redirect URL and caches the credential.
  */
+
 object OAuthController {
+  private const val TAG = "ArcGISAuth"
+
   private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
   private var signIn: OAuthUserSignIn? = null
   private var completion: CompletableDeferred<Unit>? = null
 
-  /** Starts the flow; resolves with the authorize URL once the SDK produces the sign-in request. */
-  suspend fun start(portalUrl: String, clientId: String, redirectUrl: String): String {
-    val configuration = OAuthUserConfiguration(portalUrl, clientId, redirectUrl)
+  /** Starts OAuth and returns the authorization URL. */
+  suspend fun start(
+    portalUrl: String,
+    clientId: String,
+    redirectUrl: String
+  ): String {
+
+    Log.i(TAG, "START 1: OAuthController.start entered")
+    Log.i(TAG, "Portal URL: $portalUrl")
+    Log.i(TAG, "Redirect URI: $redirectUrl")
+    Log.i(TAG, "Client ID configured: ${clientId.isNotBlank()}")
+
+    val configuration = OAuthUserConfiguration(
+      portalUrl,
+      clientId,
+      redirectUrl
+    )
+
+    Log.i(TAG, "START 2: OAuthUserConfiguration created")
+
     val authorizeUrl = CompletableDeferred<String>()
+
+    Log.i(TAG, "START 3: Launching OAuthUserCredential.create")
+
     scope.launch {
-      OAuthUserCredential.create(configuration) { request ->
-        signIn = request
-        authorizeUrl.complete(request.authorizeUrl)
-      }.onSuccess { credential ->
-        ArcGISEnvironment.authenticationManager.arcGISCredentialStore.add(credential)
-        completion?.complete(Unit)
-      }.onFailure { error ->
-        completion?.completeExceptionally(error)
+      try {
+        Log.i(TAG, "START 4: Calling OAuthUserCredential.create")
+
+        OAuthUserCredential.create(configuration) { request ->
+
+          Log.i(TAG, "START 5: OAuth authorization callback invoked")
+
+          Log.i(
+            TAG,
+            "Authorization URL host: ${android.net.Uri.parse(request.authorizeUrl).host}"
+          )
+
+          signIn = request
+
+          authorizeUrl.complete(request.authorizeUrl)
+
+          Log.i(TAG, "START 6: Authorization URL completed")
+        }.onSuccess { credential ->
+
+          Log.i(TAG, "OAuth credential creation succeeded")
+
+          ArcGISEnvironment.authenticationManager
+            .arcGISCredentialStore.add(credential)
+
+          Log.i(TAG, "OAuth credential stored successfully")
+
+          completion?.complete(Unit)
+
+        }.onFailure { error ->
+
+          Log.e(TAG, "OAuthUserCredential.create FAILED", error)
+
+          authorizeUrl.completeExceptionally(error)
+          completion?.completeExceptionally(error)
+        }
+
+      } catch (error: Exception) {
+
+        Log.e(TAG, "Unexpected exception during OAuth initialization", error)
+
+        authorizeUrl.completeExceptionally(error)
       }
     }
-    return authorizeUrl.await()
+
+    Log.i(TAG, "START 7: Waiting for authorization URL")
+
+    return try {
+      val result = authorizeUrl.await()
+
+      Log.i(TAG, "START 8: Authorization URL returned to JavaScript")
+
+      result
+
+    } catch (error: Exception) {
+
+      Log.e(TAG, "Failed waiting for authorization URL", error)
+
+      throw error
+    }
   }
 
-  /** Completes the flow with the browser redirect URL; suspends until the credential is cached. */
+  /** Completes OAuth using the browser redirect URL. */
   suspend fun complete(redirectUrl: String) {
+
+    Log.i(TAG, "COMPLETE 1: OAuthController.complete entered")
+
     val done = CompletableDeferred<Unit>()
     completion = done
-    signIn?.complete(redirectUrl)
-    done.await()
+
+    Log.i(TAG, "COMPLETE 2: Passing redirect to OAuth SDK")
+
+    try {
+      signIn?.complete(redirectUrl)
+
+      Log.i(TAG, "COMPLETE 3: Waiting for credential storage")
+
+      done.await()
+
+      Log.i(TAG, "COMPLETE 4: OAuth completed successfully")
+
+    } catch (error: Exception) {
+
+      Log.e(TAG, "OAuth completion failed", error)
+
+      throw error
+    }
   }
 }
