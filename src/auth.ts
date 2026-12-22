@@ -73,28 +73,69 @@ export type OpenAuthSession = (authorizeUrl: string, redirectUrl: string) => Pro
  * registered on your OAuth app. On iOS the SDK presents the auth browser itself; on Android you
  * must pass `openAuthSession` (the module has no browser dependency — you bring your own).
  */
+
 export async function signInWithOAuth(
   portalUrl: string,
   clientId: string,
   redirectUrl: string,
   openAuthSession?: OpenAuthSession
 ): Promise<void> {
-  if (Platform.OS === 'ios') {
+  console.log("[ArcGIS OAuth] STEP 1: Function entered");
+  console.log("[ArcGIS OAuth] Platform:", Platform.OS);
+  console.log("[ArcGIS OAuth] Portal:", portalUrl);
+  console.log("[ArcGIS OAuth] Redirect URI:", redirectUrl);
+  console.log("[ArcGIS OAuth] Client ID configured:", Boolean(clientId));
+
+  if (Platform.OS === "ios") {
+    console.log("[ArcGIS OAuth] STEP 2: Starting iOS native OAuth");
     await Module.signInWithOAuth(portalUrl, clientId, redirectUrl);
+    console.log("[ArcGIS OAuth] iOS OAuth completed");
     return;
   }
+
+  console.log("[ArcGIS OAuth] STEP 2: Android OAuth selected");
+
   if (!openAuthSession) {
-    throw new Error('signInWithOAuth on Android requires an openAuthSession callback to open the browser');
+    throw new Error("Android OAuth requires openAuthSession");
   }
-  // Android: the SDK can't present a browser itself — the consumer opens it, we complete the flow.
-  const authorizeUrl = await Module.oauthStart(portalUrl, clientId, redirectUrl);
-  const redirect = await openAuthSession(authorizeUrl, redirectUrl);
-  if (redirect) {
-    await Module.oauthComplete(redirect);
-  } else {
-    throw new Error('OAuth sign-in was cancelled');
+
+  console.log("[ArcGIS OAuth] STEP 3: Calling Module.oauthStart");
+
+  try {
+    const authorizeUrl = await Module.oauthStart(
+      portalUrl,
+      clientId,
+      redirectUrl
+    );
+
+    console.log("[ArcGIS OAuth] STEP 4: Native oauthStart returned");
+
+    const parsedUrl = new URL(authorizeUrl);
+
+    console.log("[ArcGIS OAuth] Authorization URL:", {
+      host: parsedUrl.host,
+      pathname: parsedUrl.pathname,
+    });
+
+    console.log("[ArcGIS OAuth] STEP 5: Opening browser");
+
+    const redirect = await openAuthSession(authorizeUrl, redirectUrl);
+
+    console.log("[ArcGIS OAuth] STEP 6: Browser returned");
+
+    if (redirect) {
+      console.log("[ArcGIS OAuth] STEP 7: Calling oauthComplete");
+      await Module.oauthComplete(redirect);
+      console.log("[ArcGIS OAuth] STEP 8: OAuth completed");
+    } else {
+      throw new Error("OAuth sign-in was cancelled");
+    }
+  } catch (error) {
+    console.error("[ArcGIS OAuth] FAILED:", error);
+    throw error;
   }
 }
+
 
 /**
  * Swaps the in-memory credential store for a **persistent** one backed by the platform secure
